@@ -24,8 +24,35 @@ function saveLogs(logs) {
   localStorage.setItem(STORE_LOGS, JSON.stringify(logs));
 }
 
+// Fecha local "YYYY-MM-DD" (toISOString usa UTC y adelanta el día pasadas las 21 h en UTC-3)
+function toLocalDateStr(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+// "noviembre de 2026" → "Noviembre de 2026" (CSS capitalize ponía "De")
+function capFirst(str) {
+  return str.charAt(0).toUpperCase() + str.slice(1);
+}
+
+// Bloquear zoom por pellizco en iOS Safari (ignora user-scalable=no)
+['gesturestart', 'gesturechange', 'gestureend'].forEach(type =>
+  document.addEventListener(type, e => e.preventDefault(), { passive: false })
+);
+document.addEventListener('touchmove', e => {
+  if (e.touches.length > 1) e.preventDefault();
+}, { passive: false });
+
+// Evitar que un toque largo sobre un hábito inicie selección de texto
+document.addEventListener('selectstart', e => {
+  const el = e.target.nodeType === Node.TEXT_NODE ? e.target.parentElement : e.target;
+  if (el && el.closest && el.closest('.habit-quick-card')) e.preventDefault();
+});
+
 function getTodayStr() {
-  return new Date().toISOString().slice(0, 10); // "YYYY-MM-DD"
+  return toLocalDateStr(new Date());
 }
 
 function isLoggedToday(eventId) {
@@ -40,8 +67,54 @@ function countLogsForDay(eventId, dateStr) {
 // once per day, so this always appends rather than toggling.
 function addLog(eventId, dateStr, ts) {
   const logs = getLogs();
-  logs.push({ id: genId(), eventId, date: dateStr, ts: ts != null ? ts : Date.now() });
+  const log = { id: genId(), eventId, date: dateStr, ts: ts != null ? ts : Date.now() };
+  logs.push(log);
   saveLogs(logs);
+  return log;
+}
+
+// Meta diaria del hábito (veces por día). Hábitos viejos no la tienen → 1.
+function getGoal(ev) {
+  const g = parseInt(ev && ev.goal, 10);
+  return g >= 1 ? Math.min(g, 99) : 1;
+}
+
+// ─────────────────────────────────────────
+//  SETTINGS (preferencias del usuario)
+// ─────────────────────────────────────────
+const STORE_SETTINGS = 'habitx_settings';
+const DEFAULT_SETTINGS = { weekStart: 1, theme: 'dark', homeSort: 'manual' }; // weekStart: 1 = lunes, 0 = domingo · theme: dark | light | system · homeSort: manual | last | alpha
+
+function getSettings() {
+  try {
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(STORE_SETTINGS) || '{}') };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+function saveSettings(settings) {
+  localStorage.setItem(STORE_SETTINGS, JSON.stringify(settings));
+}
+
+// Cantidad de celdas vacías antes del día 1, según el día en que empieza la semana
+function weekOffset(year, month) {
+  const firstDay = new Date(year, month, 1).getDay(); // 0 = domingo
+  return (firstDay - getSettings().weekStart + 7) % 7;
+}
+
+const WEEKDAY_SHORT = ['Do', 'Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá'];
+const WEEKDAY_LONG  = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+
+// Índices de getDay() en el orden en que se muestran (empieza lunes o domingo)
+function weekdayOrder() {
+  const start = getSettings().weekStart;
+  return Array.from({ length: 7 }, (_, i) => (start + i) % 7);
+}
+
+function renderWeekdayHeaders() {
+  const html = weekdayOrder().map(d => `<span>${WEEKDAY_SHORT[d]}</span>`).join('');
+  document.querySelectorAll('.cal-weekdays').forEach(el => { el.innerHTML = html; });
 }
 
 // Removes the most recently created log for eventId/dateStr (undo).
@@ -110,7 +183,74 @@ const headerTitles = {
   Config: { title: 'Configuración', subtitle: 'Personalizá tu experiencia' },
 };
 
+// ─────────────────────────────────────────
+//  HEADER FLOTANTE + ANUNCIO DE CADA PÁGINA
+// ─────────────────────────────────────────
+// Banners horizontales (Adsterra "iframe") para el header de Stats y Ajustes.
+// Para activarlos, creá una unidad de 320x50 en Adsterra y pegá su clave:
+//   Stats:  { key: 'TU_CLAVE', width: 320, height: 50 }
+const HEADER_AD_UNITS = {
+  Stats:  null,
+  Config: null,
+};
+
+const headerAdLoaded = new Set();
+let headerAdQueue = Promise.resolve();
+
+// Adsterra lee la variable global atOptions al cargar invoke.js, así que los
+// banners se cargan de a uno para que no se pisen.
+function loadHeaderAd(sectionId) {
+  const unit = HEADER_AD_UNITS[sectionId];
+  const slot = document.querySelector(`.header-ad-slot[data-ad-for="${sectionId}"]`);
+  if (!unit || !unit.key || !slot || headerAdLoaded.has(sectionId)) return;
+  headerAdLoaded.add(sectionId);
+
+  const box = document.createElement('div');
+  box.className = 'header-ad-banner';
+  slot.appendChild(box);
+  slot.classList.add('has-ad');
+  updateSectionOffsets();
+
+  headerAdQueue = headerAdQueue.then(() => new Promise(resolve => {
+    window.atOptions = { key: unit.key, format: 'iframe', height: unit.height, width: unit.width, params: {} };
+    const script = document.createElement('script');
+    script.src = `https://www.highperformanceformat.com/${unit.key}/invoke.js`;
+    script.onload = script.onerror = () => resolve();
+    box.appendChild(script);
+  }));
+}
+
+// Cada sección deja arriba el espacio justo para el header + su propio anuncio
+function updateSectionOffsets() {
+  const header = document.getElementById('app-header');
+  if (!header) return;
+  const top = header.getBoundingClientRect().top;
+  const base = header.querySelector('.header-content').offsetHeight + 2; // + bordes
+  document.querySelectorAll('.header-ad-slot').forEach(slot => {
+    const section = document.getElementById(slot.dataset.adFor);
+    if (!section) return;
+    const adH = slot.classList.contains('has-ad') ? slot.scrollHeight : 0;
+    section.style.setProperty('--section-top', `${Math.round(top * 2 + base + adH)}px`);
+  });
+}
+
+function initHeaderAds() {
+  const homeSlot = document.querySelector('.header-ad-slot[data-ad-for="Home"]');
+  if (homeSlot && homeSlot.querySelector('#ad-home')) homeSlot.classList.add('has-ad');
+  Object.keys(HEADER_AD_UNITS).forEach(id => {
+    if (HEADER_AD_UNITS[id]?.key) document.querySelector(`.header-ad-slot[data-ad-for="${id}"]`)?.classList.add('has-ad');
+  });
+  updateSectionOffsets();
+  // Los anuncios cargan tarde y pueden cambiar de alto
+  if ('ResizeObserver' in window) {
+    const ro = new ResizeObserver(updateSectionOffsets);
+    document.querySelectorAll('.header-ad-slot').forEach(s => ro.observe(s));
+  }
+  window.addEventListener('resize', updateSectionOffsets);
+}
+
 function updateHeaderInfo(sectionId) {
+  loadHeaderAd(sectionId);
   const info = headerTitles[sectionId];
   if (info) {
     const titleEl    = document.getElementById('header-title');
@@ -247,13 +387,44 @@ function reorderEvents(fromId, toId) {
 // ─────────────────────────────────────────
 //  RENDER HOME – DASHBOARD QUICK-LOG GRID
 // ─────────────────────────────────────────
+// Orden de los mosaicos de Inicio (no cambia el orden guardado, que es el manual)
+//  manual: el que armaste arrastrando · last: más tiempo sin registrar primero · alpha: A → Z
+function sortEventsForHome(events, logs, mode) {
+  if (mode === 'alpha') {
+    return [...events].sort((a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }));
+  }
+  if (mode === 'last') {
+    const lastTs = {};
+    logs.forEach(l => {
+      const t = l.ts || 0;
+      if (!(l.eventId in lastTs) || t > lastTs[l.eventId]) lastTs[l.eventId] = t;
+    });
+    // Nunca registrados primero; después del registro más viejo al más reciente
+    const key = ev => (ev.id in lastTs ? lastTs[ev.id] : -Infinity);
+    return [...events].sort((a, b) => key(a) - key(b)); // sort estable: empates quedan en orden manual
+  }
+  return events;
+}
+
+const homeSortSelect = document.getElementById('home-sort-select');
+if (homeSortSelect) {
+  homeSortSelect.value = getSettings().homeSort || 'manual';
+  homeSortSelect.addEventListener('change', () => {
+    saveSettings({ ...getSettings(), homeSort: homeSortSelect.value });
+    renderDashboard();
+  });
+}
+
 function renderDashboard() {
   const grid   = document.getElementById('dashboard-grid') || document.getElementById('events-list');
   if (!grid) return;
-  const events = getEvents();
   const logs   = getLogs();
   const today  = getTodayStr();
+  const sortMode = getSettings().homeSort || 'manual';
+  const isManual = sortMode === 'manual';
+  const events = sortEventsForHome(getEvents(), logs, sortMode);
 
+  grid.classList.toggle('sorted', !isManual);
   grid.innerHTML = '';
 
   if (events.length === 0) {
@@ -270,81 +441,87 @@ function renderDashboard() {
     return;
   }
 
-  // Progress bar
+  // Barra de progreso: hábitos que ya cumplieron su meta de hoy
+  const countToday = id => logs.filter(l => l.eventId === id && l.date === today).length;
   const total = events.length;
-  const done  = events.filter(ev => isLoggedToday(ev.id)).length;
+  const done  = events.filter(ev => countToday(ev.id) >= getGoal(ev)).length;
   updateProgress(done, total);
 
   events.forEach((ev, idx) => {
-    const todayCount = logs.filter(l => l.eventId === ev.id && l.date === today).length;
-    const logged = todayCount > 0;
-    const heatLevel = Math.min(todayCount, 4);
+    const todayCount = countToday(ev.id);
+    const goal       = getGoal(ev);
+    const logged     = todayCount > 0;
+    const goalMet    = todayCount >= goal;
+    // Intensidad de la tarjeta: por cantidad (meta 1) o por avance hacia la meta
+    const heatLevel  = goal > 1
+      ? (goalMet ? 4 : Math.max(1, Math.ceil((todayCount / goal) * 3)))
+      : Math.min(todayCount, 4);
 
-    // Calculate last seen counter for this specific event
-    const evLogs = logs
-      .filter(l => l.eventId === ev.id)
-      .sort((a, b) => b.date.localeCompare(a.date));
+    const evLogs = logs.filter(l => l.eventId === ev.id);
+    const streak = calcStreak(evLogs);
+    const lastDate = evLogs.reduce((max, l) => (l.date > max ? l.date : max), '');
 
-    const lastDate = evLogs.length > 0 ? evLogs[0].date : null;
-
-    let daysSince = null;
     let cardClass = '';
-    let counterText = 'Sin registros';
+    let counterHtml = '';
 
-    if (lastDate) {
+    if (goal > 1) {
+      // Hábito con meta: siempre mostrar el avance de hoy
+      counterHtml = `${goalMet ? '<span class="counter-check">✓</span>' : ''}<strong class="counter-num">${todayCount}</strong><span>/ ${goal} hoy</span>`;
+      cardClass = goalMet ? 'recent' : '';
+    } else if (logged) {
+      counterHtml = `<span class="counter-check">✓</span><span>Hoy</span>${todayCount > 1 ? `<strong class="counter-num">×${todayCount}</strong>` : ''}`;
+      cardClass = 'recent';
+    } else if (lastDate) {
       const [y, m, d] = lastDate.split('-').map(Number);
-      const last = new Date(y, m - 1, d);
       const [ty, tm, td] = today.split('-').map(Number);
-      const todayDate = new Date(ty, tm - 1, td);
-      daysSince = Math.round((todayDate - last) / 86400000);
-
-      if (daysSince === 0) {
-        counterText = todayCount > 1 ? `✓ Hoy ×${todayCount}` : '✓ Hoy';
-        cardClass   = 'recent';
-      } else if (daysSince === 1) {
-        counterText = 'Ayer';
-        cardClass   = 'recent';
-      } else {
-        counterText = `Hace ${daysSince} d`;
-        cardClass   = daysSince >= 7 ? 'overdue' : '';
-      }
+      const daysSince = Math.round((new Date(ty, tm - 1, td) - new Date(y, m - 1, d)) / 86400000);
+      counterHtml = `<span>${daysSince === 1 ? 'Ayer' : `Hace ${daysSince} d`}</span>`;
+      cardClass   = daysSince === 1 ? 'recent' : daysSince >= 7 ? 'overdue' : '';
     } else {
-      cardClass = 'never';
+      counterHtml = '<span>Sin registros</span>';
+      cardClass   = 'never';
     }
 
+    // Anillo de progreso alrededor del emoji (solo si hay meta > 1)
+    const ringPct = Math.min(todayCount / goal, 1) * 100;
+    const ringSvg = goal > 1 ? `
+        <svg class="quick-card-ring" viewBox="0 0 64 64" aria-hidden="true">
+          <rect class="ring-track" x="2" y="2" width="60" height="60" rx="20" pathLength="100"/>
+          <rect class="ring-fill${goalMet ? ' met' : ''}" x="2" y="2" width="60" height="60" rx="20" pathLength="100"
+                stroke-dasharray="${ringPct} 100"/>
+        </svg>` : '';
+
     const card = document.createElement('div');
-    card.className = `habit-quick-card${logged ? ` registered heat-${heatLevel}` : ''}`;
+    card.className = `habit-quick-card${logged ? ` registered heat-${heatLevel}` : ''}${goalMet ? ' goal-met' : ''}`;
     card.dataset.id = ev.id;
     card.dataset.index = idx;
     card.tabIndex = 0;
     card.setAttribute('role', 'button');
-    card.setAttribute('draggable', 'true');
-    card.setAttribute('aria-label', `${ev.name} - ${logged ? `Registrado ${todayCount} ${todayCount === 1 ? 'vez' : 'veces'} hoy. Tocá para sumar otro registro` : 'Tocá para registrar hoy'}. Mantené presionado para opciones.`);
+    card.setAttribute('draggable', String(isManual)); // arrastrar solo en orden manual
+    const progressText = goal > 1
+      ? `${todayCount} de ${goal} hoy`
+      : (logged ? `Registrado ${todayCount} ${todayCount === 1 ? 'vez' : 'veces'} hoy` : 'Sin registrar hoy');
+    card.setAttribute('aria-label', `${ev.name}. ${progressText}.${streak > 1 ? ` Racha de ${streak} días.` : ''} Tocá para sumar un registro, mantené presionado para opciones.`);
 
     card.innerHTML = `
-      <div class="quick-card-drag-handle" title="Arrastrar para ordenar" aria-hidden="true">
+      ${isManual ? `<div class="quick-card-drag-handle" title="Arrastrar para ordenar" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
           <circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/>
           <circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/>
           <circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/>
         </svg>
-      </div>
+      </div>` : ''}
 
-      ${todayCount > 0 ? `
-      <button type="button" class="quick-card-undo" aria-label="Deshacer el último registro de hoy" title="Deshacer registro">
-        <span class="quick-card-undo-icon">↺</span>
-      </button>` : ''}
+      ${streak > 1 ? `<div class="quick-card-streak" title="Racha de ${streak} días" aria-hidden="true">🔥 ${streak}</div>` : ''}
 
-      <div class="quick-card-emoji-wrap">
+      <div class="quick-card-emoji-wrap${goal > 1 ? ' has-ring' : ''}">
+        ${ringSvg}
         <span class="quick-card-emoji">${ev.emoji || '✨'}</span>
       </div>
 
       <div class="quick-card-name">${escHtml(ev.name)}</div>
 
-      <div class="quick-card-counter ${cardClass}">
-        ${logged ? `<span class="counter-check">✓</span>` : ''}
-        <span>${counterText}</span>
-      </div>
+      <div class="quick-card-counter ${cardClass}">${counterHtml}</div>
     `;
 
     // ── Long press detection (~480ms) ──
@@ -354,7 +531,7 @@ function renderDashboard() {
     let startX = 0, startY = 0;
 
     const startPress = (e) => {
-      if (e.target.closest('.quick-card-undo') || e.target.closest('.quick-card-drag-handle')) return;
+      if (e.target.closest('.quick-card-drag-handle')) return;
       didLongPress = false;
       const point = e.touches ? e.touches[0] : e;
       startX = point.clientX;
@@ -416,32 +593,19 @@ function renderDashboard() {
 
     // Quick tap to log
     card.addEventListener('click', (e) => {
-      if (e.target.closest('.quick-card-undo') || e.target.closest('.quick-card-drag-handle')) return;
+      if (e.target.closest('.quick-card-drag-handle')) return;
       if (didLongPress) {
         didLongPress = false;
         return;
       }
-      addLog(ev.id, today);
-      renderEvents();
-      if (typeof renderStats === 'function') renderStats();
+      quickLog(ev, today);
     });
 
     card.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        addLog(ev.id, today);
-        renderEvents();
-        if (typeof renderStats === 'function') renderStats();
+        quickLog(ev, today);
       }
-    });
-
-    // Undo click
-    card.querySelector('.quick-card-undo')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      e.preventDefault();
-      removeLastLog(ev.id, today);
-      renderEvents();
-      if (typeof renderStats === 'function') renderStats();
     });
 
     // ── Desktop Drag & Drop ──
@@ -458,6 +622,7 @@ function renderDashboard() {
     });
 
     card.addEventListener('dragover', (e) => {
+      if (!isManual) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
       card.classList.add('drag-over');
@@ -537,6 +702,83 @@ function renderDashboard() {
   });
 }
 
+// Registra un toque en la tarjeta y ofrece deshacerlo desde el aviso inferior
+function quickLog(ev, dateStr) {
+  const log = addLog(ev.id, dateStr);
+  renderEvents();
+  if (typeof renderStats === 'function') renderStats();
+
+  const count = countLogsForDay(ev.id, dateStr);
+  const goal  = getGoal(ev);
+  let msg = `${ev.emoji || '✨'} ${ev.name}`;
+  if (goal > 1) msg += count >= goal ? ` · ¡Meta cumplida! (${count}/${goal})` : ` · ${count}/${goal}`;
+  else msg += count > 1 ? ` · ×${count} hoy` : ' · registrado';
+
+  showToast(msg, {
+    actionText: 'Deshacer',
+    onAction: () => {
+      removeLogRef(log);
+      renderEvents();
+      if (typeof renderStats === 'function') renderStats();
+      showToast('Registro deshecho');
+    },
+  });
+}
+
+// ─────────────────────────────────────────
+//  TOAST (aviso temporal con acción opcional)
+// ─────────────────────────────────────────
+let toastTimer = null;
+
+function showToast(message, { actionText = null, onAction = null, duration = 4000 } = {}) {
+  const toast = document.getElementById('toast');
+  if (!toast) return;
+  const msgEl = toast.querySelector('.toast-msg');
+  const btn   = toast.querySelector('.toast-action');
+
+  msgEl.textContent = message;
+  if (actionText && onAction) {
+    btn.textContent = actionText;
+    btn.hidden = false;
+    btn.onclick = () => { hideToast(); onAction(); };
+  } else {
+    btn.hidden = true;
+    btn.onclick = null;
+  }
+
+  toast.hidden = false;
+  requestAnimationFrame(() => toast.classList.add('show'));
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, duration);
+}
+
+function hideToast() {
+  const toast = document.getElementById('toast');
+  if (!toast) return;
+  clearTimeout(toastTimer);
+  toast.classList.remove('show');
+  setTimeout(() => { if (!toast.classList.contains('show')) toast.hidden = true; }, 250);
+}
+
+// ─────────────────────────────────────────
+//  HINT (ayuda de gestos: solo las primeras veces)
+// ─────────────────────────────────────────
+const STORE_HINT = 'habitx_hint_views';
+const HINT_MAX_VIEWS = 3;
+
+function initHint() {
+  const hint = document.getElementById('habits-hint');
+  if (!hint) return;
+  const views = parseInt(localStorage.getItem(STORE_HINT) || '0', 10);
+  if (views >= HINT_MAX_VIEWS) { hint.hidden = true; return; }
+  localStorage.setItem(STORE_HINT, String(views + 1));
+  hint.hidden = false;
+  document.getElementById('habits-hint-close')?.addEventListener('click', () => {
+    localStorage.setItem(STORE_HINT, String(HINT_MAX_VIEWS));
+    hint.hidden = true;
+  });
+}
+
 function renderHabits() {
   // Consolidado en renderDashboard
 }
@@ -544,7 +786,7 @@ function renderHabits() {
 function getYesterdayStr() {
   const d = new Date();
   d.setDate(d.getDate() - 1);
-  return d.toISOString().slice(0, 10);
+  return toLocalDateStr(d);
 }
 
 function renderEvents() {
@@ -585,9 +827,28 @@ function openDetailsModal(eventId) {
   detailsEmoji.textContent = ev.emoji || '✨';
   detailsName.textContent  = ev.name;
   detailsDesc.textContent  = ev.desc || 'Sin descripción';
+  renderDetailsMeta(ev);
 
   detailsModal.hidden = false;
   document.body.style.overflow = 'hidden';
+}
+
+// Línea de resumen del detalle: hoy, meta y racha
+function renderDetailsMeta(ev) {
+  const metaEl  = document.getElementById('details-meta');
+  const undoBtn = document.getElementById('details-undo-btn');
+  const today   = getTodayStr();
+  const count   = countLogsForDay(ev.id, today);
+  const goal    = getGoal(ev);
+  const streak  = calcStreak(getEventLogs(ev.id));
+
+  if (metaEl) {
+    metaEl.innerHTML = `
+      <span class="details-chip">Hoy: <strong>${count}${goal > 1 ? ` / ${goal}` : ''}</strong></span>
+      <span class="details-chip">Meta: <strong>${goal} por día</strong></span>
+      <span class="details-chip">🔥 Racha: <strong>${streak} ${streak === 1 ? 'día' : 'días'}</strong></span>`;
+  }
+  if (undoBtn) undoBtn.hidden = count === 0;
 }
 
 function closeDetailsModal() {
@@ -601,6 +862,15 @@ detailsModal.addEventListener('click', e => { if (e.target === detailsModal) clo
 document.getElementById('details-edit-btn').addEventListener('click', () => {
   closeDetailsModal();
   openConfigModal(activeDetailsId);
+});
+
+document.getElementById('details-undo-btn')?.addEventListener('click', () => {
+  const ev = getEvents().find(e => e.id === activeDetailsId);
+  if (!ev || !removeLastLog(ev.id, getTodayStr())) return;
+  renderEvents();
+  if (typeof renderStats === 'function') renderStats();
+  renderDetailsMeta(ev);
+  showToast(`${ev.emoji || '✨'} ${ev.name} · se quitó un registro de hoy`);
 });
 
 document.getElementById('details-history-btn').addEventListener('click', () => {
@@ -648,6 +918,8 @@ function openConfigModal(eventId) {
   cfgEmojiDisp.textContent = cfgSelectedEmoji;
   cfgNameInput.value   = ev.name;
   cfgDescInput.value   = ev.desc || '';
+  const cfgGoal = document.getElementById('cfg-goal-input');
+  if (cfgGoal) cfgGoal.value = getGoal(ev);
 
   // Hide emoji picker
   cfgPickerWrap.hidden = true;
@@ -685,6 +957,7 @@ document.getElementById('cfg-save-btn').addEventListener('click', () => {
     events[idx].emoji = cfgSelectedEmoji;
     events[idx].name  = name;
     events[idx].desc  = cfgDescInput.value.trim();
+    events[idx].goal  = readGoalInput('cfg-goal-input');
     saveEvents(events);
   }
   closeConfigModal();
@@ -819,10 +1092,9 @@ function renderHistCal() {
   });
 
   const monthDate = new Date(histCalYear, histCalMonth, 1);
-  label.textContent = monthDate.toLocaleDateString('es-AR', { month: 'long', year: 'numeric' });
+  label.textContent = capFirst(monthDate.toLocaleDateString('es-AR', { month: 'long', year: 'numeric' }));
 
-  const firstDay    = new Date(histCalYear, histCalMonth, 1).getDay();
-  const startOffset = (firstDay + 6) % 7;
+  const startOffset = weekOffset(histCalYear, histCalMonth);
   const daysInMonth = new Date(histCalYear, histCalMonth + 1, 0).getDate();
 
   grid.innerHTML = '';
@@ -946,15 +1218,15 @@ document.getElementById('hist-cal-next')?.addEventListener('click', () => {
 // ─────────────────────────────────────────
 //  HELPERS – Streak & Time
 // ─────────────────────────────────────────
+// Racha actual: días seguidos con al menos un registro. Si hoy todavía no se
+// registró, la racha sigue viva y se cuenta desde ayer.
 function calcStreak(logs) {
   if (!logs.length) return 0;
-  const dates = [...new Set(logs.map(l => l.date))].sort((a,b) => b.localeCompare(a));
-  let streak = 0;
+  const dates = new Set(logs.map(l => l.date));
   let cursor = getTodayStr();
-  for (const d of dates) {
-    if (d === cursor) { streak++; cursor = prevDay(cursor); }
-    else break;
-  }
+  if (!dates.has(cursor)) cursor = prevDay(cursor);
+  let streak = 0;
+  while (dates.has(cursor)) { streak++; cursor = prevDay(cursor); }
   return streak;
 }
 
@@ -972,13 +1244,13 @@ function calcMaxStreak(logs) {
 function prevDay(dateStr) {
   const d = new Date(dateStr + 'T12:00:00');
   d.setDate(d.getDate() - 1);
-  return d.toISOString().slice(0, 10);
+  return toLocalDateStr(d);
 }
 
 function nextDay(dateStr) {
   const d = new Date(dateStr + 'T12:00:00');
   d.setDate(d.getDate() + 1);
-  return d.toISOString().slice(0, 10);
+  return toLocalDateStr(d);
 }
 
 function relativeTime(date) {
@@ -1026,7 +1298,7 @@ function renderAddCal() {
 
   const today = getTodayStr();
   const monthDate = new Date(addCalYear, addCalMonth, 1);
-  const formattedMonth = monthDate.toLocaleDateString('es-AR', { month: 'long', year: 'numeric' });
+  const formattedMonth = capFirst(monthDate.toLocaleDateString('es-AR', { month: 'long', year: 'numeric' }));
   label.textContent = formattedMonth;
 
   const monthBadge = document.getElementById('add-cal-month-badge');
@@ -1034,8 +1306,7 @@ function renderAddCal() {
 
   if (badge) badge.textContent = addCalDates.size;
 
-  const firstDay    = new Date(addCalYear, addCalMonth, 1).getDay();
-  const startOffset = (firstDay + 6) % 7;
+  const startOffset = weekOffset(addCalYear, addCalMonth);
   const daysInMonth = new Date(addCalYear, addCalMonth + 1, 0).getDate();
 
   grid.innerHTML = '';
@@ -1120,7 +1391,7 @@ document.getElementById('add-form')?.addEventListener('submit', e => {
 
   const newId = genId();
   const events = getEvents();
-  events.push({ id: newId, emoji: addSelectedEmoji, name, desc: desc || '', createdAt: Date.now() });
+  events.push({ id: newId, emoji: addSelectedEmoji, name, desc: desc || '', goal: readGoalInput('add-goal-input'), createdAt: Date.now() });
   saveEvents(events);
 
   // Save pre-selected calendar days as logs
@@ -1150,6 +1421,25 @@ document.getElementById('add-form')?.addEventListener('submit', e => {
   renderDashboard();
   renderHabits();
   if (typeof renderStats === 'function') renderStats();
+});
+
+// ─────────────────────────────────────────
+//  META DIARIA – selector − / +
+// ─────────────────────────────────────────
+function readGoalInput(id) {
+  const v = parseInt(document.getElementById(id)?.value, 10);
+  return v >= 1 ? Math.min(v, 99) : 1;
+}
+
+document.querySelectorAll('.goal-stepper').forEach(stepper => {
+  const input = stepper.querySelector('input');
+  stepper.querySelectorAll('.goal-step').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const next = (parseInt(input.value, 10) || 1) + Number(btn.dataset.delta);
+      input.value = Math.max(1, Math.min(99, next));
+    });
+  });
+  input.addEventListener('blur', () => { input.value = readGoalInput(input.id); });
 });
 
 // ─────────────────────────────────────────
@@ -1270,6 +1560,154 @@ if (configAgeItem && ageToggle) {
   });
 }
 
+// ── Copia de seguridad: exportar / importar ──
+const STORE_LAST_BACKUP = 'habitx_last_backup';
+
+function renderBackupNote() {
+  const note = document.getElementById('config-backup-note');
+  if (!note) return;
+  const last = localStorage.getItem(STORE_LAST_BACKUP);
+  note.textContent = last
+    ? `Última copia exportada: ${new Date(Number(last)).toLocaleDateString('es-AR', { day: 'numeric', month: 'long', year: 'numeric' })}`
+    : 'Tus datos solo se guardan en este dispositivo. Exportá una copia de vez en cuando.';
+}
+
+document.getElementById('config-export')?.addEventListener('click', () => {
+  const data = {
+    app: 'HabitX',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    events: getEvents(),
+    logs: getLogs(),
+    settings: getSettings(),
+  };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href     = url;
+  a.download = `habitx-copia-${getTodayStr()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+  localStorage.setItem(STORE_LAST_BACKUP, String(Date.now()));
+  renderBackupNote();
+  showToast(`📤 Copia exportada (${data.events.length} hábitos, ${data.logs.length} registros)`);
+});
+
+// Valida el contenido de un archivo exportado; devuelve null si no sirve
+function parseBackup(text) {
+  let data;
+  try { data = JSON.parse(text); } catch { return null; }
+  if (!data || !Array.isArray(data.events) || !Array.isArray(data.logs)) return null;
+
+  const events = data.events.filter(e => e && typeof e.id === 'string' && typeof e.name === 'string');
+  const ids    = new Set(events.map(e => e.id));
+  const logs   = data.logs.filter(l => l && ids.has(l.eventId) && /^\d{4}-\d{2}-\d{2}$/.test(l.date));
+  return { events, logs, settings: data.settings && typeof data.settings === 'object' ? data.settings : null };
+}
+
+const importFileInput = document.getElementById('config-import-file');
+
+document.getElementById('config-import')?.addEventListener('click', () => {
+  importFileInput.value = '';
+  importFileInput.click();
+});
+
+importFileInput?.addEventListener('change', async () => {
+  const file = importFileInput.files && importFileInput.files[0];
+  if (!file) return;
+  const backup = parseBackup(await file.text());
+  if (!backup) {
+    showToast('⚠️ El archivo no es una copia válida de HabitX');
+    return;
+  }
+
+  const ok = await showConfirm({
+    icon:        '📥',
+    title:       'Importar copia',
+    message:     `Se reemplazarán tus datos actuales por ${backup.events.length} hábitos y ${backup.logs.length} registros del archivo.`,
+    confirmText: 'Importar',
+  });
+  if (!ok) return;
+
+  saveEvents(backup.events);
+  saveLogs(backup.logs);
+  if (backup.settings) saveSettings({ ...getSettings(), ...backup.settings });
+
+  applyTheme();
+  applyWeekStartUI();
+  if (homeSortSelect) {
+    homeSortSelect.value = getSettings().homeSort || 'manual';
+    renderCustomSelectOptions(homeSortSelect);
+  }
+  renderEvents();
+  if (typeof renderStats === 'function') renderStats();
+  showToast('✓ Copia importada');
+});
+
+// ── Tema: oscuro / claro / sistema ──
+const systemLightQuery = window.matchMedia('(prefers-color-scheme: light)');
+
+function resolvedTheme() {
+  const theme = getSettings().theme || 'dark';
+  return theme === 'system' ? (systemLightQuery.matches ? 'light' : 'dark') : theme;
+}
+
+function applyTheme() {
+  const theme = getSettings().theme || 'dark';
+  const isLight = resolvedTheme() === 'light';
+  document.documentElement.dataset.theme = theme;
+
+  // Barra del navegador / PWA y selector de emojis acompañan al tema
+  document.querySelector('meta[name="theme-color"]')
+    ?.setAttribute('content', isLight ? '#eef0f5' : '#0e1015');
+  document.querySelectorAll('emoji-picker').forEach(p => {
+    p.classList.toggle('dark', !isLight);
+    p.classList.toggle('light', isLight);
+  });
+
+  document.querySelectorAll('[data-theme-option]').forEach(btn => {
+    const active = btn.dataset.themeOption === theme;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-checked', String(active));
+  });
+}
+
+document.querySelectorAll('[data-theme-option]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    saveSettings({ ...getSettings(), theme: btn.dataset.themeOption });
+    applyTheme();
+    if (typeof renderStats === 'function') renderStats(); // los gráficos SVG leen colores al dibujarse
+  });
+});
+
+systemLightQuery.addEventListener?.('change', () => {
+  if (getSettings().theme === 'system') applyTheme();
+});
+
+// ── Primer día de la semana ──
+function applyWeekStartUI() {
+  const start = getSettings().weekStart;
+  document.querySelectorAll('[data-week-start]').forEach(btn => {
+    const active = Number(btn.dataset.weekStart) === start;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-checked', String(active));
+  });
+  renderWeekdayHeaders();
+}
+
+document.querySelectorAll('[data-week-start]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    saveSettings({ ...getSettings(), weekStart: Number(btn.dataset.weekStart) });
+    applyWeekStartUI();
+    renderCalendar();
+    renderAddCal();
+    if (typeof renderStats === 'function') renderStats();
+  });
+});
+
 document.getElementById('config-reset')?.addEventListener('click', async () => {
   const ok = await showConfirm({
     icon:        '🗑️',
@@ -1288,6 +1726,11 @@ document.getElementById('config-reset')?.addEventListener('click', async () => {
 //  INIT
 // ─────────────────────────────────────────
 document.body.dataset.section = 'Home'; // sync initial state
+initHeaderAds();
+applyTheme();
+applyWeekStartUI();
+renderBackupNote();
+initHint();
 renderEvents();
 
 window.addEventListener('load', () => {
@@ -1319,7 +1762,7 @@ function renderCalendar() {
 
   // Month label
   const monthDate = new Date(calYear, calMonth, 1);
-  const formattedMonth = monthDate.toLocaleDateString('es-AR', { month: 'long', year: 'numeric' });
+  const formattedMonth = capFirst(monthDate.toLocaleDateString('es-AR', { month: 'long', year: 'numeric' }));
   label.textContent = formattedMonth;
   const badge = document.getElementById('cal-month-badge');
   if (badge) badge.textContent = formattedMonth;
@@ -1332,8 +1775,7 @@ function renderCalendar() {
   });
 
   // Grid: first day of month (Mon=0 … Sun=6)
-  const firstDay = new Date(calYear, calMonth, 1).getDay(); // 0=Sun
-  const startOffset = (firstDay + 6) % 7; // convert to Mon-first
+  const startOffset = weekOffset(calYear, calMonth);
   const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
 
   grid.innerHTML = '';
@@ -1409,7 +1851,7 @@ function openCalPanel(dateStr) {
   // Format date label
   const [y, m, d] = dateStr.split('-').map(Number);
   const date = new Date(y, m - 1, d);
-  panelDate.textContent = date.toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' });
+  panelDate.textContent = capFirst(date.toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' }));
 
   // Build event rows
   const logs = getLogs();
@@ -1491,49 +1933,79 @@ renderCalendar();
 // ─────────────────────────────────────────
 //  STATS SECTION – CHARTS & ANALYTICS
 // ─────────────────────────────────────────
+// ─────────────────────────────────────────
+//  PERÍODO GLOBAL DE ESTADÍSTICAS
+// ─────────────────────────────────────────
+// Valores: '7' | '30' (últimos N días) | 'YYYY-MM' (un mes) | 'all' (todo)
+const STORE_STATS_PERIOD = 'habitx_stats_period';
+
+function currentMonthKey() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
 function getStatsAvailableMonths(logs) {
-  const current = new Date();
-  const currentKey = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}`;
-  const keysSet = new Set([currentKey]);
-
+  const keysSet = new Set([currentMonthKey()]);
   (logs || []).forEach(l => {
-    if (l.date && l.date.length >= 7) {
-      keysSet.add(l.date.substring(0, 7));
-    }
+    if (l.date && l.date.length >= 7) keysSet.add(l.date.substring(0, 7));
   });
-
   return Array.from(keysSet).sort().reverse();
 }
 
-function formatStatsMonthLabel(key, currentKey) {
-  const [yStr, mStr] = key.split('-');
-  const y = parseInt(yStr, 10);
-  const m = parseInt(mStr, 10);
-  const dateObj = new Date(y, m - 1, 1);
-  const formatted = dateObj.toLocaleDateString('es-AR', { month: 'long', year: 'numeric' });
-  const capitalized = formatted.charAt(0).toUpperCase() + formatted.slice(1);
-  return key === currentKey ? `${capitalized} (Este mes)` : capitalized;
+function formatStatsMonthLabel(key) {
+  const [y, m] = key.split('-').map(Number);
+  const label = capFirst(new Date(y, m - 1, 1).toLocaleDateString('es-AR', { month: 'long', year: 'numeric' }));
+  return key === currentMonthKey() ? `Este mes (${label})` : label;
 }
 
-function updateStatsMonthSelect(selectId, availableKeys, currentKey) {
-  const select = document.getElementById(selectId);
-  if (!select) return;
+function getStatsPeriod() {
+  return document.getElementById('stats-period-select')?.value
+    || localStorage.getItem(STORE_STATS_PERIOD) || '30';
+}
 
-  const currentVal = select.value;
-  let optionsHtml = '';
-  availableKeys.forEach(k => {
-    optionsHtml += `<option value="${k}">${formatStatsMonthLabel(k, currentKey)}</option>`;
-  });
-  optionsHtml += `<option value="all">Todos los meses</option>`;
-  select.innerHTML = optionsHtml;
+// Devuelve { start, end, days[] } con fechas 'YYYY-MM-DD' (end nunca pasa de hoy)
+function getPeriodRange(period, logs) {
+  const today = getTodayStr();
+  let start, end = today;
 
-  if (currentVal && (availableKeys.includes(currentVal) || currentVal === 'all')) {
-    select.value = currentVal;
+  if (period === '7' || period === '30') {
+    start = today;
+    for (let i = 1; i < Number(period); i++) start = prevDay(start);
+  } else if (/^\d{4}-\d{2}$/.test(period)) {
+    const [y, m] = period.split('-').map(Number);
+    start = `${period}-01`;
+    const last = `${period}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+    end = last < today ? last : today;
   } else {
-    select.value = currentKey;
+    // Todo: desde el primer registro
+    start = (logs || []).reduce((min, l) => (l.date && l.date < min ? l.date : min), today);
   }
 
-  // Sincronizar el dropdown personalizado
+  const days = [];
+  for (let d = start; d <= end; d = nextDay(d)) days.push(d);
+  return { start, end, days };
+}
+
+function logsInRange(logs, range) {
+  return logs.filter(l => l.date >= range.start && l.date <= range.end);
+}
+
+function periodLabel(period) {
+  if (period === '7')   return 'Últimos 7 días';
+  if (period === '30')  return 'Últimos 30 días';
+  if (period === 'all') return 'Todo';
+  return formatStatsMonthLabel(period);
+}
+
+function updatePeriodSelect(logs) {
+  const select = document.getElementById('stats-period-select');
+  if (!select) return;
+  const saved = select.value || localStorage.getItem(STORE_STATS_PERIOD) || '30';
+  const months = getStatsAvailableMonths(logs);
+  const values = ['7', '30', ...months, 'all'];
+
+  select.innerHTML = values.map(v => `<option value="${v}">${periodLabel(v)}</option>`).join('');
+  select.value = values.includes(saved) ? saved : '30';
   renderCustomSelectOptions(select);
 }
 
@@ -1650,109 +2122,89 @@ function initStatsCollapsibles() {
 }
 
 function renderStats() {
-  const events = getEvents();
-  const logs   = getLogs();
-  const today  = getTodayStr();
+  const logs = getLogs();
 
-  // 1. KPI Cards
-  const totalLogsEl    = document.getElementById('stats-total-logs');
-  const activeStreakEl = document.getElementById('stats-active-streak');
-  const monthlyPctEl   = document.getElementById('stats-monthly-pct');
-  const bestHabitEl    = document.getElementById('stats-best-habit');
-
-  if (totalLogsEl) totalLogsEl.textContent = logs.length;
-
-  // Active Global Streak (consecutive days with at least 1 log)
-  const logDatesSet = new Set(logs.map(l => l.date));
-  let streak = 0;
-  let cursor = today;
-  while (logDatesSet.has(cursor)) {
-    streak++;
-    cursor = prevDay(cursor);
-  }
-  if (activeStreakEl) activeStreakEl.textContent = `${streak} ${streak === 1 ? 'día' : 'días'}`;
-
-  // Monthly Completion Rate % (last 30 days)
-  const days30 = [];
-  let dCursor = today;
-  for (let i = 0; i < 30; i++) {
-    days30.push(dCursor);
-    dCursor = prevDay(dCursor);
-  }
-  const days30Set = new Set(days30);
-  const last30LogsCount = logs.filter(l => days30Set.has(l.date)).length;
-
-  const maxPossible30 = events.length * 30;
-  const monthlyPct = maxPossible30 > 0 ? Math.round((last30LogsCount / maxPossible30) * 100) : 0;
-  if (monthlyPctEl) monthlyPctEl.textContent = `${monthlyPct}%`;
-
-  // Best Habit
-  const habitCounts = {};
-  logs.forEach(l => {
-    habitCounts[l.eventId] = (habitCounts[l.eventId] || 0) + 1;
-  });
-  let bestEvId = null;
-  let maxCount = -1;
-  Object.keys(habitCounts).forEach(id => {
-    if (habitCounts[id] > maxCount) {
-      maxCount = habitCounts[id];
-      bestEvId = id;
-    }
-  });
-  const bestEv = events.find(e => e.id === bestEvId);
-  if (bestHabitEl) {
-    bestHabitEl.textContent = bestEv ? `${bestEv.emoji || '✨'} ${bestEv.name}` : '—';
-  }
-
-  // Populate Month Filter Selects
-  const current = new Date();
-  const currentKey = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}`;
-  const availableKeys = getStatsAvailableMonths(logs);
-  updateStatsMonthSelect('stats-donut-month-select', availableKeys, currentKey);
-  updateStatsMonthSelect('stats-breakdown-month-select', availableKeys, currentKey);
-
-  // Inicializar selectores personalizados con estilo oscuro y relieve
+  updatePeriodSelect(logs);
   setupCustomSelects();
-
-  // Initialize Collapsible Containers
   initStatsCollapsibles();
 
-  // Render Calendar
+  renderStatsSummary();
   renderCalendar();
-
-  // 2. Chart 1: Evolution SVG Line Chart
   renderEvolutionChart();
-
-  // 3. Chart 2: Donut Distribution Chart
   renderDonutChart();
-
-  // 4. Chart 3: Weekday Performance Bar Chart
   renderWeekdayChart();
-
-  // 5. Breakdown List
   renderBreakdownList();
+}
+
+// Tarjetas de resumen: total del período, racha actual, mejor racha, día más constante
+function renderStatsSummary() {
+  const logs   = getLogs();
+  const period = getStatsPeriod();
+  const range  = getPeriodRange(period, logs);
+  const inRange = logsInRange(logs, range);
+
+  const set = (id, value, sub) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.querySelector('.stats-sum-value').textContent = value;
+    if (sub != null) el.querySelector('.stats-sum-sub').textContent = sub;
+  };
+
+  set('stats-sum-total', inRange.length, periodLabel(period));
+
+  const streak = calcStreak(logs);
+  set('stats-sum-streak', `🔥 ${streak}`, streak === 1 ? 'día seguido' : 'días seguidos');
+
+  const best = calcMaxStreak(logs);
+  set('stats-sum-best', best, best === 1 ? 'día' : 'días');
+
+  const byWeekday = [0, 0, 0, 0, 0, 0, 0];
+  inRange.forEach(l => {
+    const [y, m, d] = l.date.split('-').map(Number);
+    byWeekday[new Date(y, m - 1, d).getDay()]++;
+  });
+  const max = Math.max(...byWeekday);
+  if (max > 0) {
+    const day = byWeekday.indexOf(max);
+    set('stats-sum-weekday', WEEKDAY_LONG[day], `${max} registro${max === 1 ? '' : 's'}`);
+  } else {
+    set('stats-sum-weekday', '—', 'Sin registros');
+  }
 }
 
 function renderEvolutionChart() {
   const container = document.getElementById('stats-evolution-chart-container');
   if (!container) return;
 
-  const select = document.getElementById('stats-timeframe-select');
-  const timeframe = select ? parseInt(select.value, 10) || 14 : 14;
-
   const logs  = getLogs();
-  const today = getTodayStr();
+  const range = getPeriodRange(getStatsPeriod(), logs);
 
-  // Build last N days array (oldest to newest)
-  const days = [];
-  let cursor = today;
-  for (let i = 0; i < timeframe; i++) {
-    days.unshift(cursor);
-    cursor = prevDay(cursor);
+  const perDay = {};
+  logsInRange(logs, range).forEach(l => { perDay[l.date] = (perDay[l.date] || 0) + 1; });
+
+  // Períodos largos: agrupar por semana para que el gráfico se lea
+  const weekly = range.days.length > 62;
+  const subtitle = document.getElementById('stats-evolution-unit');
+  if (subtitle) subtitle.textContent = weekly ? 'Registros por semana' : 'Registros por día';
+
+  let days = range.days;
+  let counts;
+  if (weekly) {
+    days = [];
+    counts = [];
+    for (let i = 0; i < range.days.length; i += 7) {
+      const chunk = range.days.slice(i, i + 7);
+      days.push(chunk[0]);
+      counts.push(chunk.reduce((acc, d) => acc + (perDay[d] || 0), 0));
+    }
+  } else {
+    counts = days.map(d => perDay[d] || 0);
   }
-
-  // Count logs per day
-  const counts = days.map(d => logs.filter(l => l.date === d).length);
+  if (days.length < 2) {
+    // Un solo punto no forma línea: sumar el día anterior en 0
+    days = [prevDay(days[0]), ...days];
+    counts = [0, ...counts];
+  }
   const maxVal = Math.max(...counts, 4);
 
   // Dimensions
@@ -1784,12 +2236,15 @@ function renderEvolutionChart() {
 
   const dArea = `${dPath} L ${points[points.length - 1].x} ${svgHeight - paddingBottom} L ${points[0].x} ${svgHeight - paddingBottom} Z`;
 
-  // X labels step
-  const labelStep = timeframe > 14 ? 5 : timeframe > 7 ? 2 : 1;
+  // Unas 7 etiquetas como máximo en el eje X
+  const labelStep = Math.max(1, Math.ceil(points.length / 7));
 
   let labelsSvg = '';
   points.forEach((p, i) => {
-    if (i % labelStep === 0 || i === points.length - 1) {
+    const isLast = i === points.length - 1;
+    // Omitir etiquetas demasiado cerca de la última para que no se pisen
+    const tooCloseToLast = !isLast && (points.length - 1 - i) < labelStep;
+    if ((i % labelStep === 0 && !tooCloseToLast) || isLast) {
       const [y, m, d] = p.date.split('-').map(Number);
       const dateObj = new Date(y, m - 1, d);
       const fmtStr = dateObj.toLocaleDateString('es-AR', { day: 'numeric', month: 'short' }).replace('.','');
@@ -1800,8 +2255,8 @@ function renderEvolutionChart() {
   let dotsSvg = '';
   points.forEach(p => {
     dotsSvg += `
-      <circle cx="${p.x}" cy="${p.y}" r="4" fill="var(--accent)" stroke="#ffffff" stroke-width="1.5" />
-      ${p.val > 0 ? `<text x="${p.x}" y="${p.y - 8}" text-anchor="middle" font-size="10" font-weight="700" fill="var(--accent-light)">${p.val}</text>` : ''}
+      <circle cx="${p.x}" cy="${p.y}" r="${points.length > 31 ? 2.5 : 4}" fill="var(--accent)" stroke="#ffffff" stroke-width="1.5" />
+      ${p.val > 0 && points.length <= 31 ? `<text x="${p.x}" y="${p.y - 8}" text-anchor="middle" font-size="10" font-weight="700" fill="var(--accent-light)">${p.val}</text>` : ''}
     `;
   });
 
@@ -1829,12 +2284,7 @@ function renderDonutChart() {
 
   const events = getEvents();
   const logs   = getLogs();
-  const select = document.getElementById('stats-donut-month-select');
-  const selectedMonth = select ? select.value : 'all';
-
-  const filteredLogs = (selectedMonth && selectedMonth !== 'all')
-    ? logs.filter(l => l.date && l.date.startsWith(selectedMonth))
-    : logs;
+  const filteredLogs = logsInRange(logs, getPeriodRange(getStatsPeriod(), logs));
 
   if (events.length === 0 || filteredLogs.length === 0) {
     container.innerHTML = `<div class="history-empty" style="padding:20px 0;">Sin registros en este período 📭</div>`;
@@ -1914,21 +2364,20 @@ function renderWeekdayChart() {
   const container = document.getElementById('stats-weekday-chart');
   if (!container) return;
 
-  const logs = getLogs();
-  const weekdays = ['Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá', 'Do'];
-  const weekdayCounts = [0, 0, 0, 0, 0, 0, 0];
+  const allLogs = getLogs();
+  const logs = logsInRange(allLogs, getPeriodRange(getStatsPeriod(), allLogs));
+  const countsByDay = [0, 0, 0, 0, 0, 0, 0]; // índice = getDay() (0 = domingo)
 
   logs.forEach(l => {
     const [y, m, d] = l.date.split('-').map(Number);
-    const dateObj = new Date(y, m - 1, d);
-    const dayIdx = (dateObj.getDay() + 6) % 7; // Mon=0 … Sun=6
-    weekdayCounts[dayIdx]++;
+    countsByDay[new Date(y, m - 1, d).getDay()]++;
   });
 
-  const maxVal = Math.max(...weekdayCounts, 1);
+  const maxVal = Math.max(...countsByDay, 1);
 
-  container.innerHTML = weekdays.map((dayLabel, i) => {
-    const cnt = weekdayCounts[i];
+  container.innerHTML = weekdayOrder().map(dayIdx => {
+    const dayLabel = WEEKDAY_SHORT[dayIdx];
+    const cnt = countsByDay[dayIdx];
     const pct = Math.round((cnt / maxVal) * 100);
     return `
       <div class="stats-bar-col">
@@ -1948,77 +2397,51 @@ function renderBreakdownList() {
 
   const events = getEvents();
   const logs   = getLogs();
-  const select = document.getElementById('stats-breakdown-month-select');
-  const selectedMonth = select ? select.value : 'all';
+  const range  = getPeriodRange(getStatsPeriod(), logs);
+  const inRange = logsInRange(logs, range);
+  const totalDays = range.days.length;
 
   if (events.length === 0) {
-    listEl.innerHTML = `<div class="history-empty">Sin eventos aún 📭</div>`;
+    listEl.innerHTML = `<div class="history-empty">Sin hábitos aún 📭</div>`;
     return;
   }
 
-  if (selectedMonth && selectedMonth !== 'all') {
-    const [yStr, mStr] = selectedMonth.split('-');
-    const y = parseInt(yStr, 10);
-    const m = parseInt(mStr, 10);
-    const daysInMonth = new Date(y, m, 0).getDate();
-    const monthLogs = logs.filter(l => l.date && l.date.startsWith(selectedMonth));
+  listEl.innerHTML = events.map(ev => {
+    const goal = getGoal(ev);
+    const perDay = {};
+    let cnt = 0;
+    inRange.forEach(l => {
+      if (l.eventId !== ev.id) return;
+      cnt++;
+      perDay[l.date] = (perDay[l.date] || 0) + 1;
+    });
+    const metDays = Object.values(perDay).filter(n => n >= goal).length;
+    const pct = totalDays > 0 ? Math.round((metDays / totalDays) * 100) : 0;
 
-    listEl.innerHTML = events.map(ev => {
-      const evMonthLogs = monthLogs.filter(l => l.eventId === ev.id).length;
-      const pct = Math.min(100, Math.round((evMonthLogs / daysInMonth) * 100));
-
-      return `
-        <div class="stats-breakdown-item">
-          <div class="stats-breakdown-emoji">${ev.emoji || '✨'}</div>
-          <div class="stats-breakdown-info">
-            <div class="stats-breakdown-name">${escHtml(ev.name)}</div>
-            <div class="stats-breakdown-progress-track">
-              <div class="stats-breakdown-progress-fill" style="width: ${pct}%;"></div>
-            </div>
-          </div>
-          <div class="stats-breakdown-stats">
-            <span class="stats-breakdown-count">${evMonthLogs} reg.</span>
-            <span class="stats-breakdown-pct">${pct}% (${daysInMonth}d)</span>
+    return `
+      <div class="stats-breakdown-item">
+        <div class="stats-breakdown-emoji">${ev.emoji || '✨'}</div>
+        <div class="stats-breakdown-info">
+          <div class="stats-breakdown-name">${escHtml(ev.name)}</div>
+          <div class="stats-breakdown-progress-track">
+            <div class="stats-breakdown-progress-fill" style="width: ${pct}%;"></div>
           </div>
         </div>
-      `;
-    }).join('');
-  } else {
-    // All time
-    const totalLogs = logs.length;
-    listEl.innerHTML = events.map(ev => {
-      const evLogs = logs.filter(l => l.eventId === ev.id);
-      const cnt = evLogs.length;
-      const pct = totalLogs > 0 ? Math.round((cnt / totalLogs) * 100) : 0;
-
-      return `
-        <div class="stats-breakdown-item">
-          <div class="stats-breakdown-emoji">${ev.emoji || '✨'}</div>
-          <div class="stats-breakdown-info">
-            <div class="stats-breakdown-name">${escHtml(ev.name)}</div>
-            <div class="stats-breakdown-progress-track">
-              <div class="stats-breakdown-progress-fill" style="width: ${pct}%;"></div>
-            </div>
-          </div>
-          <div class="stats-breakdown-stats">
-            <span class="stats-breakdown-count">${cnt} reg.</span>
-            <span class="stats-breakdown-pct">${pct}% (total)</span>
-          </div>
+        <div class="stats-breakdown-stats">
+          <span class="stats-breakdown-count">${cnt} reg.</span>
+          <span class="stats-breakdown-pct">${metDays}/${totalDays} días${goal > 1 ? ` (meta ${goal})` : ''}</span>
         </div>
-      `;
-    }).join('');
-  }
+      </div>
+    `;
+  }).join('');
 }
 
-document.getElementById('stats-timeframe-select')?.addEventListener('change', () => {
+document.getElementById('stats-period-select')?.addEventListener('change', (e) => {
+  localStorage.setItem(STORE_STATS_PERIOD, e.target.value);
+  renderStatsSummary();
   renderEvolutionChart();
-});
-
-document.getElementById('stats-donut-month-select')?.addEventListener('change', () => {
   renderDonutChart();
-});
-
-document.getElementById('stats-breakdown-month-select')?.addEventListener('change', () => {
+  renderWeekdayChart();
   renderBreakdownList();
 });
 
