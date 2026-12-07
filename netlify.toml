@@ -1,0 +1,21 @@
+[build]
+  # Sitio estático: se publica la raíz del repo tal cual
+  publish = "."
+  # Carpeta de las Netlify Edge Functions (por defecto sería netlify/edge-functions)
+  edge_functions = "edge-functions"
+
+# Eliminar cuenta → edge-functions/eliminar_cuenta.ts
+[[edge_functions]]
+  path = "/api/eliminar-cuenta"
+  function = "eliminar_cuenta"
+
+# Los scripts que guardan sesión/datos no deben quedar cacheados viejos
+[[headers]]
+  for = "/js/*"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/Scripts/*"
+  [headers.values]
+    Cache-Control = "no-cache"

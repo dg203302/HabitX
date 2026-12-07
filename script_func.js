@@ -1,6 +1,7 @@
 // =========================================
 //  HabitX – Core Logic v2
 // =========================================
+import * as Sync from './js/sync.js';
 
 // ─────────────────────────────────────────
 //  DATA LAYER  (localStorage)
@@ -14,6 +15,7 @@ function getEvents() {
 
 function saveEvents(events) {
   localStorage.setItem(STORE_EVENTS, JSON.stringify(events));
+  Sync.markDirty();
 }
 
 function getLogs() {
@@ -22,6 +24,7 @@ function getLogs() {
 
 function saveLogs(logs) {
   localStorage.setItem(STORE_LOGS, JSON.stringify(logs));
+  Sync.markDirty();
 }
 
 // Fecha local "YYYY-MM-DD" (toISOString usa UTC y adelanta el día pasadas las 21 h en UTC-3)
@@ -95,6 +98,7 @@ function getSettings() {
 
 function saveSettings(settings) {
   localStorage.setItem(STORE_SETTINGS, JSON.stringify(settings));
+  Sync.markDirty();
 }
 
 // Cantidad de celdas vacías antes del día 1, según el día en que empieza la semana
@@ -1608,6 +1612,18 @@ function parseBackup(text) {
   return { events, logs, settings: data.settings && typeof data.settings === 'object' ? data.settings : null };
 }
 
+// Vuelve a dibujar todo después de reemplazar los datos (importar copia / datos de la nube)
+function refreshAllUI() {
+  applyTheme();
+  applyWeekStartUI();
+  if (homeSortSelect) {
+    homeSortSelect.value = getSettings().homeSort || 'manual';
+    renderCustomSelectOptions(homeSortSelect);
+  }
+  renderEvents();
+  if (typeof renderStats === 'function') renderStats();
+}
+
 const importFileInput = document.getElementById('config-import-file');
 
 document.getElementById('config-import')?.addEventListener('click', () => {
@@ -1636,14 +1652,7 @@ importFileInput?.addEventListener('change', async () => {
   saveLogs(backup.logs);
   if (backup.settings) saveSettings({ ...getSettings(), ...backup.settings });
 
-  applyTheme();
-  applyWeekStartUI();
-  if (homeSortSelect) {
-    homeSortSelect.value = getSettings().homeSort || 'manual';
-    renderCustomSelectOptions(homeSortSelect);
-  }
-  renderEvents();
-  if (typeof renderStats === 'function') renderStats();
+  refreshAllUI();
   showToast('✓ Copia importada');
 });
 
@@ -1718,8 +1727,95 @@ document.getElementById('config-reset')?.addEventListener('click', async () => {
   if (!ok) return;
   localStorage.removeItem(STORE_EVENTS);
   localStorage.removeItem(STORE_LOGS);
+  Sync.markDirty();
   renderEvents();
   navigateTo('Home');
+});
+
+// ── Cuenta: sincronización con Supabase, cerrar sesión y eliminar cuenta ──
+const SYNC_STATUS_TEXT = {
+  local:   'Sin sesión',
+  syncing: 'Sincronizando…',
+  pending: 'Cambios sin sincronizar',
+  ok:      'Sincronizado',
+  error:   '⚠️ Error al sincronizar',
+};
+
+function renderAccount(syncState) {
+  const user = Sync.getStoredUser();
+  const show = (id, visible) => { const el = document.getElementById(id); if (el) el.hidden = !visible; };
+  show('config-login', !user);
+  show('config-account-info', !!user);
+  show('config-logout', !!user);
+  show('config-delete-account', !!user);
+  if (!user) return;
+
+  const nameEl = document.getElementById('config-account-name');
+  if (nameEl) nameEl.textContent = user.name || user.email;
+  const avatar = document.getElementById('config-account-avatar');
+  if (avatar && user.photo && !avatar.querySelector('img')) {
+    const img = document.createElement('img');
+    img.src = user.photo;
+    img.alt = '';
+    img.referrerPolicy = 'no-referrer';
+    img.className = 'config-account-photo';
+    avatar.replaceChildren(img);
+  }
+  const statusEl = document.getElementById('config-sync-status');
+  if (statusEl && syncState) {
+    const last = localStorage.getItem('habitx_last_sync');
+    statusEl.textContent = syncState === 'ok' && last
+      ? `${SYNC_STATUS_TEXT.ok} · ${new Date(Number(last)).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}`
+      : (SYNC_STATUS_TEXT[syncState] || '');
+  }
+}
+
+function initAccount() {
+  renderAccount('syncing');
+  Sync.initSync({
+    getData: () => ({ events: getEvents(), logs: getLogs(), settings: getSettings() }),
+    applyData: (data) => {
+      saveEvents(Array.isArray(data.events) ? data.events : []);
+      saveLogs(Array.isArray(data.logs) ? data.logs : []);
+      if (data.settings && typeof data.settings === 'object') saveSettings({ ...getSettings(), ...data.settings });
+      refreshAllUI();
+    },
+    onStatus: (state) => renderAccount(state),
+  });
+}
+
+document.getElementById('config-logout')?.addEventListener('click', async () => {
+  const ok = await showConfirm({
+    icon:        '🚪',
+    title:       'Cerrar sesión',
+    message:     'Tus hábitos quedan guardados en la nube y se borran de este dispositivo.',
+    confirmText: 'Cerrar sesión',
+  });
+  if (!ok) return;
+  if (!(await Sync.logout())) {
+    showToast('⚠️ No se pudieron subir los últimos cambios. Revisá tu conexión e intentá de nuevo.');
+    return;
+  }
+  [STORE_EVENTS, STORE_LOGS, 'habitx_local_updated'].forEach(k => localStorage.removeItem(k));
+  window.location.replace('index.html');
+});
+
+document.getElementById('config-delete-account')?.addEventListener('click', async () => {
+  const ok = await showConfirm({
+    icon:        '❌',
+    title:       'Eliminar cuenta',
+    message:     'Se borrarán tus datos de HabitX guardados en la nube y se cerrará la sesión. Los datos de este dispositivo se conservan. Esta acción no se puede deshacer.',
+    confirmText: 'Eliminar',
+  });
+  if (!ok) return;
+  try {
+    await Sync.deleteAccount();
+    localStorage.setItem('habitx_local_mode', '1');
+    renderAccount('local');
+    showToast('✓ Cuenta eliminada. Seguís usando HabitX sin cuenta.');
+  } catch (err) {
+    showToast('⚠️ No se pudo eliminar la cuenta: ' + err.message);
+  }
 });
 
 // ─────────────────────────────────────────
@@ -1732,6 +1828,7 @@ applyWeekStartUI();
 renderBackupNote();
 initHint();
 renderEvents();
+initAccount();
 
 window.addEventListener('load', () => {
   const splash = document.getElementById('splash-screen');
