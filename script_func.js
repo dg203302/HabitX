@@ -160,19 +160,43 @@ function genId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 }
 
-// Seed with sample data only on first run
-function seedIfEmpty() {
-  if (getEvents().length === 0) {
-    const seed = [
-      { id: genId(), emoji: '🧘', name: 'Meditación',   desc: 'Meditar al menos 10 min cada mañana', createdAt: Date.now() },
-      { id: genId(), emoji: '🏃', name: 'Ejercicio',     desc: 'Salir a correr o hacer 30 min de actividad', createdAt: Date.now() },
-      { id: genId(), emoji: '📚', name: 'Lectura',       desc: 'Leer al menos 20 páginas antes de dormir', createdAt: Date.now() },
-    ];
-    saveEvents(seed);
-  }
+// Hábitos de ejemplo que la app cargaba al inicio (ya no se cargan).
+// Con la sincronización quedaron duplicados: cada dispositivo creaba los suyos con otro id.
+const OLD_SAMPLE_HABITS = [
+  { name: 'Meditación', desc: 'Meditar al menos 10 min cada mañana' },
+  { name: 'Ejercicio',  desc: 'Salir a correr o hacer 30 min de actividad' },
+  { name: 'Lectura',    desc: 'Leer al menos 20 páginas antes de dormir' },
+];
+
+// Une los duplicados de los hábitos de ejemplo: se queda con uno (el que más registros tiene)
+// y le pasa los registros de las copias. Devuelve null si no había nada que limpiar.
+function dedupeSampleHabits(events, logs) {
+  const logCount = id => logs.filter(l => l.eventId === id).length;
+  const remap = new Map(); // id duplicado → id que se conserva
+
+  OLD_SAMPLE_HABITS.forEach(sample => {
+    const copies = events.filter(e => e.name === sample.name && e.desc === sample.desc);
+    if (copies.length < 2) return;
+    copies.sort((a, b) => logCount(b.id) - logCount(a.id) || (a.createdAt || 0) - (b.createdAt || 0));
+    copies.slice(1).forEach(dup => remap.set(dup.id, copies[0].id));
+  });
+  if (!remap.size) return null;
+
+  return {
+    events: events.filter(e => !remap.has(e.id)),
+    logs: logs.map(l => (remap.has(l.eventId) ? { ...l, eventId: remap.get(l.eventId) } : l)),
+  };
 }
 
-seedIfEmpty();
+function cleanSampleDuplicates() {
+  const fixed = dedupeSampleHabits(getEvents(), getLogs());
+  if (!fixed) return false;
+  saveEvents(fixed.events);
+  saveLogs(fixed.logs);
+  return true;
+}
+
+cleanSampleDuplicates();
 
 // ─────────────────────────────────────────
 //  SECTION NAVIGATION
@@ -1779,6 +1803,9 @@ function initAccount() {
       saveLogs(Array.isArray(data.logs) ? data.logs : []);
       if (data.settings && typeof data.settings === 'object') saveSettings({ ...getSettings(), ...data.settings });
       refreshAllUI();
+      // Si la nube trae hábitos de ejemplo duplicados, se limpian y la versión limpia se vuelve a subir
+      // (en un microtask, cuando ya terminó de aplicar los datos remotos y los cambios cuentan como locales)
+      queueMicrotask(() => { if (cleanSampleDuplicates()) refreshAllUI(); });
     },
     onStatus: (state) => renderAccount(state),
   });
