@@ -3,6 +3,7 @@
 //  Login opcional: con cuenta de Google o usando la app localmente.
 // =========================================
 import { loadSupaBseWithAuth } from '../Scripts/Supa.js';
+import { setGlass, readGlassSetting } from './glass.js';
 
 const APP_URL = 'main.html';
 
@@ -142,5 +143,8 @@ async function initLogin() {
     show(isPreviousLocalUser() ? $localUser : $main);
     if (oauthError) setError(oauthError);
 }
+
+// Efecto glass (si está activado en Ajustes)
+setGlass(readGlassSetting(), { page: 'login' });
 
 initLogin();

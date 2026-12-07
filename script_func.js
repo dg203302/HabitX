@@ -2,6 +2,7 @@
 //  HabitX – Core Logic v2
 // =========================================
 import * as Sync from './js/sync.js';
+import { setGlass, refreshGlassTheme, refreshGlassSelects } from './js/glass.js';
 
 // ─────────────────────────────────────────
 //  DATA LAYER  (localStorage)
@@ -86,7 +87,7 @@ function getGoal(ev) {
 //  SETTINGS (preferencias del usuario)
 // ─────────────────────────────────────────
 const STORE_SETTINGS = 'habitx_settings';
-const DEFAULT_SETTINGS = { weekStart: 1, theme: 'dark', homeSort: 'manual' }; // weekStart: 1 = lunes, 0 = domingo · theme: dark | light | system · homeSort: manual | last | alpha
+const DEFAULT_SETTINGS = { weekStart: 1, theme: 'dark', homeSort: 'manual', glass: false }; // weekStart: 1 = lunes, 0 = domingo · theme: dark | light | system · homeSort: manual | last | alpha · glass: efecto WebGlassFX
 
 function getSettings() {
   try {
@@ -1706,6 +1707,7 @@ function applyTheme() {
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-checked', String(active));
   });
+  refreshGlassTheme(); // el fondo de burbujas cambia de paleta con el tema
 }
 
 document.querySelectorAll('[data-theme-option]').forEach(btn => {
@@ -1718,6 +1720,21 @@ document.querySelectorAll('[data-theme-option]').forEach(btn => {
 
 systemLightQuery.addEventListener?.('change', () => {
   if (getSettings().theme === 'system') applyTheme();
+});
+
+// ── Efecto glass (WebGlassFX) ──
+const glassToggle = document.getElementById('config-glass-toggle');
+
+function applyGlass() {
+  const on = getSettings().glass === true;
+  glassToggle?.classList.toggle('active', on);
+  glassToggle?.setAttribute('aria-checked', String(on));
+  setGlass(on);
+}
+
+glassToggle?.addEventListener('click', () => {
+  saveSettings({ ...getSettings(), glass: !getSettings().glass });
+  applyGlass();
 });
 
 // ── Primer día de la semana ──
@@ -1852,6 +1869,7 @@ document.body.dataset.section = 'Home'; // sync initial state
 initHeaderAds();
 applyTheme();
 applyWeekStartUI();
+applyGlass();
 renderBackupNote();
 initHint();
 renderEvents();
@@ -2236,6 +2254,8 @@ function renderCustomSelectOptions(select) {
 
     menu.appendChild(item);
   });
+
+  refreshGlassSelects(); // en modo glass, el menú de WebGlassFX refleja el mismo valor
 }
 
 function initStatsCollapsibles() {

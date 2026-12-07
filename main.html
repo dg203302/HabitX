@@ -9,12 +9,18 @@
     <!-- Aplicar el tema guardado antes de pintar (evita un destello del tema equivocado) -->
     <script>
         (function () {
-            var theme = 'dark';
-            try { theme = (JSON.parse(localStorage.getItem('habitx_settings') || '{}').theme) || 'dark'; } catch (e) {}
+            var theme = 'dark', glass = false;
+            try {
+                var s = JSON.parse(localStorage.getItem('habitx_settings') || '{}');
+                theme = s.theme || 'dark';
+                glass = s.glass === true;
+            } catch (e) {}
             document.documentElement.dataset.theme = theme;
+            document.documentElement.dataset.glass = glass ? 'on' : 'off';
         })();
     </script>
     <link rel="stylesheet" href="Styles.css">
+    <link rel="stylesheet" href="css/glass.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -383,6 +389,16 @@
                                 <button type="button" class="segmented-btn" role="radio" data-week-start="1">Lunes</button>
                                 <button type="button" class="segmented-btn" role="radio" data-week-start="0">Domingo</button>
                             </div>
+                        </div>
+                        <div class="config-item config-item-static" id="config-glass-item">
+                            <div class="config-item-icon">💎</div>
+                            <div class="config-item-info">
+                                <span class="config-item-title">Efecto glass</span>
+                                <span class="config-item-value">Vidrio líquido animado sobre fondo de burbujas</span>
+                            </div>
+                            <button type="button" class="toggle-switch" id="config-glass-toggle" role="switch" aria-checked="false" aria-label="Efecto glass">
+                                <span class="toggle-thumb"></span>
+                            </button>
                         </div>
                     </div>
 

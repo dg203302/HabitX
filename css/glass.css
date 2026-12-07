@@ -1,0 +1,396 @@
+/* =========================================
+   HABITX – Modo Glass (WebGlassFX)
+   Todo está bajo html[data-glass="on"]: con el modo apagado no cambia nada.
+   Las reglas base de WebGlassFX usan :where() (especificidad 0), así que acá
+   se vuelven a declarar con prefijo para ganarle a los fondos/bordes/transform
+   propios de cada componente de HabitX.
+   ========================================= */
+
+/* ── Tokens (oscuro) ── */
+html[data-glass="on"] {
+  --g-tint:         rgb(24 26 44 / 0.34);
+  --g-tint-liquid:  rgb(20 22 38 / 0.22);
+  --g-tint-strong:  rgb(16 18 30 / 0.66);
+  --g-border:       rgb(255 255 255 / 0.13);
+  --g-highlight:    rgb(255 255 255 / 0.30);
+  --g-shadow:       0 16px 36px -14px rgb(0 0 0 / 0.6);
+  --g-page:         linear-gradient(180deg, #090b14, #1b1036);
+  background: var(--g-page) fixed;
+}
+
+/* ── Tokens (claro) ── */
+html[data-glass="on"][data-theme="light"] {
+  --g-tint:         rgb(255 255 255 / 0.42);
+  --g-tint-liquid:  rgb(255 255 255 / 0.28);
+  --g-tint-strong:  rgb(255 255 255 / 0.74);
+  --g-border:       rgb(255 255 255 / 0.75);
+  --g-highlight:    rgb(255 255 255 / 0.95);
+  --g-shadow:       0 16px 32px -16px rgb(40 30 90 / 0.30);
+  --g-page:         linear-gradient(180deg, #eef0ff, #fbeef8);
+}
+@media (prefers-color-scheme: light) {
+  html[data-glass="on"][data-theme="system"] {
+    --g-tint:         rgb(255 255 255 / 0.42);
+    --g-tint-liquid:  rgb(255 255 255 / 0.28);
+    --g-tint-strong:  rgb(255 255 255 / 0.74);
+    --g-border:       rgb(255 255 255 / 0.75);
+    --g-highlight:    rgb(255 255 255 / 0.95);
+    --g-shadow:       0 16px 32px -16px rgb(40 30 90 / 0.30);
+    --g-page:         linear-gradient(180deg, #eef0ff, #fbeef8);
+  }
+}
+
+/* ── Página y fondo de burbujas ── */
+html[data-glass="on"] body { background: transparent; }
+
+#glass-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  animation: glassBgIn 0.8s ease both;
+}
+/* Velo sobre las burbujas: las apaga para que el contenido se lea mejor */
+#glass-bg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--g-veil, rgb(7 8 14 / 0.62));
+  pointer-events: none;
+}
+html[data-theme="light"] #glass-bg { --g-veil: rgb(244 245 251 / 0.6); }
+@media (prefers-color-scheme: light) {
+  html[data-theme="system"] #glass-bg { --g-veil: rgb(244 245 251 / 0.6); }
+}
+@keyframes glassBgIn { from { opacity: 0; } to { opacity: 1; } }
+
+/* ── Vidrio base ── */
+html[data-glass="on"] .wgfx {
+  --wgfx-tint: var(--g-tint);
+  --wgfx-border: var(--g-border);
+  --wgfx-highlight: var(--g-highlight);
+  --wgfx-shadow: var(--g-shadow);
+  --wgfx-fallback: var(--g-tint-strong);
+  --wgfx-blur: 22px;
+  --wgfx-saturate: 170%;
+  --wgfx-noise: 0.06;
+  isolation: isolate;
+  background-color: var(--wgfx-tint);
+  background-image: none;
+  border-color: transparent;
+  -webkit-backdrop-filter: blur(var(--wgfx-blur)) saturate(var(--wgfx-saturate));
+  backdrop-filter: blur(var(--wgfx-blur)) saturate(var(--wgfx-saturate));
+  box-shadow: inset 0 1px 0 0 var(--wgfx-highlight), var(--wgfx-shadow);
+}
+
+/* Borde con luz (reemplaza los ::before decorativos de las tarjetas) */
+html[data-glass="on"] .wgfx::before {
+  content: "";
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  z-index: -1;
+  padding: var(--wgfx-border-width, 1px);
+  border-radius: inherit;
+  opacity: 1;
+  transform: none;
+  background: linear-gradient(
+    var(--wgfx-light-angle-live, var(--wgfx-light-angle, 135deg)),
+    var(--wgfx-highlight),
+    var(--wgfx-border) 30%,
+    transparent 55%,
+    var(--wgfx-border)
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* Refracción (Chromium) */
+html[data-glass="on"] .wgfx[data-wgfx-liquid] {
+  --wgfx-tint: var(--g-tint-liquid);
+  -webkit-backdrop-filter: blur(var(--wgfx-liquid-blur, 1px)) saturate(var(--wgfx-saturate)) var(--wgfx-liquid-filter);
+  backdrop-filter: blur(var(--wgfx-liquid-blur, 1px)) saturate(var(--wgfx-saturate)) var(--wgfx-liquid-filter);
+  box-shadow:
+    inset 0 1px 0 0 var(--wgfx-highlight),
+    inset 0 -1px 1px 0 rgb(255 255 255 / 0.12),
+    inset 0 0 18px -6px var(--wgfx-highlight),
+    var(--wgfx-shadow);
+}
+
+/* Animaciones (resortes de WebGlassFX) */
+html[data-glass="on"] .wgfx[data-wgfx-motion] {
+  transform: perspective(var(--wgfx-perspective, 900px)) rotateX(var(--wgfx-rx, 0deg)) rotateY(var(--wgfx-ry, 0deg));
+  scale: var(--wgfx-sx, 1) var(--wgfx-sy, 1);
+  opacity: var(--wgfx-opacity, 1);
+  background-image: radial-gradient(
+    circle at var(--wgfx-mx, 50%) var(--wgfx-my, 0%),
+    rgb(255 255 255 / calc(var(--wgfx-glow, 0) * var(--wgfx-glow-strength, 0.32))),
+    transparent 60%
+  );
+  /* los resortes ya suavizan: sin transición de transform para que no se sienta lento */
+  transition-property: border-color, box-shadow, background-color;
+}
+
+/* ── Componentes ── */
+
+/* Header y dock: el dock se centra sin transform (lo usa la animación) */
+html[data-glass="on"] .bottom-nav {
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+}
+html[data-glass="on"] .app-header .header-section-title { text-shadow: 0 1px 12px rgb(0 0 0 / 0.25); }
+
+/* Píldora que se desliza hasta la sección activa */
+.nav-pill {
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  left: 0;
+  width: var(--pill-w, 0);
+  transform: translateX(var(--pill-x, 0));
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.04));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.45),
+    inset 0 0 0 1px rgb(255 255 255 / 0.12),
+    0 8px 18px -8px rgb(109 74 255 / 0.8);
+  transition:
+    transform 0.55s cubic-bezier(0.34, 1.56, 0.64, 1),
+    width 0.45s cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 0.2s ease;
+  pointer-events: none;
+}
+html[data-theme="light"] .nav-pill {
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.5));
+  box-shadow: inset 0 1px 0 #fff, inset 0 0 0 1px rgb(109 74 255 / 0.15), 0 8px 18px -10px rgb(109 74 255 / 0.6);
+}
+html[data-glass="on"] .nav-btn { z-index: 1; }
+
+/* Botón "Nuevo": vidrio líquido teñido de violeta */
+html[data-glass="on"] .btn-create-habit.wgfx {
+  --wgfx-tint: rgb(109 74 255 / 0.55);
+  --wgfx-highlight: rgb(255 255 255 / 0.6);
+  --wgfx-shadow: 0 10px 24px -8px rgb(109 74 255 / 0.7);
+  color: #fff;
+}
+
+/* Tarjetas de hábito: el nivel de calor tiñe el vidrio */
+html[data-glass="on"] .habit-quick-card.wgfx.heat-1 {
+  --wgfx-tint: rgb(109 74 255 / 0.18);
+  --wgfx-border: rgb(141 112 255 / 0.35);
+  --wgfx-shadow: 0 14px 30px -12px rgb(109 74 255 / 0.45);
+}
+html[data-glass="on"] .habit-quick-card.wgfx.heat-2 {
+  --wgfx-tint: rgb(109 74 255 / 0.30);
+  --wgfx-border: rgb(165 140 255 / 0.45);
+  --wgfx-shadow: 0 16px 34px -12px rgb(109 74 255 / 0.55);
+}
+html[data-glass="on"] .habit-quick-card.wgfx.heat-3,
+html[data-glass="on"] .habit-quick-card.wgfx.heat-4 {
+  --wgfx-tint: rgb(109 74 255 / 0.44);
+  --wgfx-border: rgb(190 170 255 / 0.6);
+  --wgfx-highlight: rgb(255 255 255 / 0.55);
+  --wgfx-shadow: 0 18px 40px -12px rgb(109 74 255 / 0.7);
+}
+html[data-glass="on"] .habit-quick-card.wgfx.goal-met {
+  --wgfx-border: rgb(16 185 129 / 0.55);
+}
+html[data-glass="on"] .habit-quick-card.is-dragging {
+  opacity: 0.45;
+  outline: 2px dashed var(--accent-light);
+  outline-offset: -2px;
+}
+html[data-glass="on"] .habit-quick-card.drag-over {
+  outline: 2px solid var(--accent-light);
+  outline-offset: 2px;
+}
+
+/* Aviso inferior: vidrio más opaco para que se lea bien */
+html[data-glass="on"] .toast.wgfx {
+  --wgfx-tint: var(--g-tint-strong);
+  --wgfx-blur: 30px;
+}
+
+/* ── Ventanas (Detalles, Crear, Editar, Historial, Confirmar) ──
+   Con glass, js/glass.js muestra su contenido dentro del mismo panel que los
+   menús Período / Ordenar (glassExpand). El overlay original queda oculto. */
+html[data-glass="on"] .gx-hosted { display: none !important; }
+
+.gx-expand-proxy {
+  position: fixed;
+  pointer-events: none;
+  z-index: 0;
+}
+
+dialog.gx-host-panel.gx-host-confirm { --wgfx-expand-width: 330px; }
+
+/* El contenido deja de ser una hoja: el panel ya es el contenedor */
+dialog.gx-host-panel :is(.modal-sheet, .confirm-dialog) {
+  width: auto;
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  animation: none;
+}
+dialog.gx-host-panel .modal-title { font-size: 1.4rem; letter-spacing: -0.03em; }
+
+/* Botones de cerrar / volver: como la × del panel */
+dialog.gx-host-panel :is(.modal-close-btn, .modal-back-btn) {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.12);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25);
+}
+dialog.gx-host-panel :is(.modal-close-btn, .modal-back-btn):hover { background: rgb(255 255 255 / 0.2); }
+html[data-theme="light"] dialog.gx-host-panel :is(.modal-close-btn, .modal-back-btn) { background: rgba(var(--fg-rgb), 0.08); }
+
+/* Botones, chips y campos: como las filas de opciones del panel */
+dialog.gx-host-panel :is(.btn-secondary, .btn-primary, .btn-danger, .confirm-btn-ok, .confirm-btn-cancel, .details-emoji, .details-chip, .form-input, .goal-input, .goal-step, .emoji-trigger, .cal-section) {
+  border: 0;
+  border-radius: 14px;
+  background: rgba(var(--fg-rgb), 0.07);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1);
+}
+dialog.gx-host-panel .details-chip { border-radius: 999px; }
+dialog.gx-host-panel :is(.btn-secondary, .confirm-btn-cancel, .goal-step, .emoji-trigger):hover { background: rgba(var(--fg-rgb), 0.12); }
+dialog.gx-host-panel :is(.form-input, .goal-input):focus {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 0 0 2px rgb(141 112 255 / 0.8);
+}
+/* Acción principal: como la opción elegida */
+dialog.gx-host-panel .btn-primary {
+  color: #fff;
+  background: linear-gradient(135deg, rgb(109 74 255 / 0.85), rgb(141 112 255 / 0.65));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), 0 10px 22px -10px rgb(109 74 255 / 0.8);
+}
+dialog.gx-host-panel :is(.btn-danger, .confirm-btn-ok.btn-danger) {
+  color: var(--danger-text);
+  background: rgb(239 68 68 / 0.16);
+}
+dialog.gx-host-panel .btn-danger:hover { background: rgb(239 68 68 / 0.24); }
+
+/* ── Menús Período / Ordenar: botón que se expande en un panel (glassExpand) ── */
+/* El menú propio de HabitX queda oculto; el <select> real sigue sincronizado */
+html[data-glass="on"] .custom-select-wrapper.has-glass-select > .custom-select-trigger,
+html[data-glass="on"] .custom-select-wrapper.has-glass-select > .custom-select-menu {
+  display: none;
+}
+.gx-select-trigger {
+  appearance: none;
+  width: 100%;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 12px;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.gx-select-trigger:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
+.gx-select-value { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.gx-select-chevron { display: grid; place-items: center; color: var(--text-secondary); }
+
+/* Panel expandido (un <dialog> de WebGlassFX) */
+dialog.wgfx-expand {
+  --wgfx-expand-width: 380px;
+  --wgfx-expand-padding: 24px 20px 20px;
+  --wgfx-expand-backdrop: rgb(5 6 14 / 0.5);
+  font-family: 'Inter', system-ui, sans-serif;
+  color: var(--text-primary);
+}
+html[data-theme="light"] dialog.wgfx-expand { --wgfx-expand-backdrop: rgb(235 236 246 / 0.55); }
+html[data-glass="on"] dialog.wgfx-expand.wgfx { --wgfx-tint: var(--g-tint-strong); }
+html[data-glass="on"] dialog.wgfx-expand.wgfx[data-wgfx-liquid] { --wgfx-tint: rgb(18 18 34 / 0.5); }
+html[data-theme="light"][data-glass="on"] dialog.wgfx-expand.wgfx[data-wgfx-liquid] { --wgfx-tint: rgb(255 255 255 / 0.62); }
+
+.gx-sheet-head { display: flex; align-items: center; gap: 12px; padding-right: 40px; }
+.gx-sheet-head h3 { margin: 0; font-size: 1.4rem; font-weight: 700; letter-spacing: -0.03em; }
+.gx-sheet-icon {
+  width: 42px; height: 42px;
+  display: grid; place-items: center;
+  flex: none;
+  border-radius: 50%;
+  font-size: 1.2rem;
+  background: rgb(109 74 255 / 0.28);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25);
+}
+.gx-sheet-sub { margin: 8px 0 18px; font-size: 0.86rem; line-height: 1.5; color: var(--text-secondary); }
+.gx-option-list { display: grid; gap: 8px; }
+.gx-option {
+  appearance: none;
+  border: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  font: inherit;
+  font-size: 0.92rem;
+  font-weight: 500;
+  text-align: left;
+  color: var(--text-primary);
+  background: rgba(var(--fg-rgb), 0.07);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1);
+  cursor: pointer;
+  transition: background 0.2s ease, transform 0.15s ease, box-shadow 0.2s ease;
+}
+.gx-option:hover { background: rgba(var(--fg-rgb), 0.12); }
+.gx-option:active { transform: scale(0.98); }
+.gx-option:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
+.gx-option.selected {
+  color: #fff;
+  font-weight: 600;
+  background: linear-gradient(135deg, rgb(109 74 255 / 0.85), rgb(141 112 255 / 0.65));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), 0 10px 22px -10px rgb(109 74 255 / 0.8);
+}
+.gx-option-check { display: grid; place-items: center; opacity: 0; transform: scale(0.5); transition: opacity 0.2s ease, transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.gx-option.selected .gx-option-check { opacity: 1; transform: scale(1); }
+.gx-sheet-actions { display: flex; justify-content: flex-end; margin-top: 18px; }
+.gx-sheet-btn {
+  appearance: none;
+  border: 0;
+  font: inherit;
+  font-weight: 600;
+  font-size: 0.88rem;
+  padding: 11px 18px;
+  border-radius: 14px;
+  color: var(--text-primary);
+  background: rgba(var(--fg-rgb), 0.1);
+  cursor: pointer;
+}
+.gx-sheet-btn:hover { background: rgba(var(--fg-rgb), 0.16); }
+
+/* Interruptor de Ajustes como <button> */
+button.toggle-switch {
+  appearance: none;
+  padding: 0;
+  font: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #glass-bg { animation: none; }
+  .nav-pill { transition: opacity 0.2s ease; }
+}
