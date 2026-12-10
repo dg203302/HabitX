@@ -279,28 +279,85 @@ body {
   height: var(--header-h); padding: 0 16px;
 }
 
-/* Espacio de anuncio dentro del header: solo el de la sección activa */
-.header-ad-slot {
-  height: 0;
-  overflow: hidden;
-  visibility: hidden;
+/* ── Header compacto (como TrAIner): solo título y anuncio ── */
+.app-header .header-section-subtitle { display: none; }
+.app-header .header-section-title { font-size: 1.05rem; }
+
+/* ── Anuncio fijo (js/chrome.js): solo el de la sección activa ──
+   Por defecto es una franja encima del dock; si el banner entra en el hueco
+   del header a la derecha del título (html.hx-ad-in-header), va ahí. */
+.header-ads {
+  position: fixed;
+  left: 50%;
+  bottom: var(--hx-ad-bottom, calc(96px + env(safe-area-inset-bottom, 0px)));
+  transform: translateX(-50%);
+  width: calc(100% - 32px);
+  max-width: 360px;
+  /* Encima del contenido, debajo del header y del dock (100) */
+  z-index: 90;
+  pointer-events: none;
 }
-.header-ad-slot.has-ad { padding: 0 8px 8px; }
+.header-ad-slot { display: none; }
 body[data-section="Home"]   .header-ad-slot.has-ad[data-ad-for="Home"],
 body[data-section="Stats"]  .header-ad-slot.has-ad[data-ad-for="Stats"],
 body[data-section="Config"] .header-ad-slot.has-ad[data-ad-for="Config"] {
-  height: auto;
-  visibility: visible;
+  display: block;
+  pointer-events: auto;
+  padding: 6px;
+  border-radius: 20px;
+  background: rgba(var(--sf-20-23-32), 0.82);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(var(--fg-rgb), 0.1);
+  box-shadow: 0 12px 28px rgba(var(--shadow-rgb), calc(0.45 * var(--shadow-k)));
 }
-.header-ad-slot .ad-unit-wrap { margin: 0; }
+.header-ad-slot .ad-unit-wrap {
+  margin: 0;
+  height: var(--hx-ad-slot-h, 64px);
+  min-height: 0;
+  border-radius: 14px;
+}
+
+/* Banner de tamaño fijo (data-ad-w / data-ad-h): se escala al ancho disponible */
 .header-ad-banner {
-  display: flex;
-  justify-content: center;
-  align-items: center;
+  position: relative;
+  height: var(--hx-ad-slot-h, 50px);
   border-radius: 14px;
   overflow: hidden;
-  min-height: 50px;
 }
+.header-ad-banner iframe,
+.header-ad-banner img {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: none !important;
+  width: var(--hx-bn-w, 728px) !important;
+  height: var(--hx-bn-h, 90px) !important;
+  margin: 0;
+  transform-origin: 0 0;
+  transform: scale(var(--hx-ad-scale, 0.45));
+}
+
+/* Variante en el header: ocupa el hueco a la derecha del título */
+html.hx-ad-in-header .header-ads {
+  top: var(--hx-adh-top, 12px);
+  bottom: auto;
+  left: var(--hx-adh-left, 50%);
+  width: var(--hx-adh-w, 160px);
+  max-width: none;
+  transform: none;
+  z-index: 101;
+}
+html.hx-ad-in-header .header-ads .header-ad-slot.has-ad[data-ad-for] {
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html.hx-ad-in-header .header-ad-banner { border-radius: 8px; }
 
 .header-titles {
   display: flex;
@@ -411,7 +468,7 @@ body[data-section="Config"] .header-ad-slot.has-ad[data-ad-for="Config"] {
   scroll-snap-stop: always;
   box-sizing: border-box;
   padding-top: var(--section-top, calc(var(--header-h) + var(--header-gap) * 2));
-  padding-bottom: calc(var(--nav-h) + 32px);
+  padding-bottom: calc(var(--nav-h) + 32px + var(--hx-ad-h, 0px));
 }
 
 .section-inner {
@@ -1964,6 +2021,74 @@ emoji-picker {
 .nav-btn:not(.active):hover .nav-icon { color: var(--text-secondary); }
 .nav-btn:not(.active):hover .nav-label { color: var(--text-secondary); }
 
+/* ── Dock plegable (js/chrome.js, como TrAIner) ──
+   Se ve un círculo con la sección actual; al tocarlo se abre la barra.
+   Se anima con opacity, translate y scale sueltos: no pisan el transform del
+   centrado ni el que usa el modo glass. */
+/* Centrado sin transform: si no, scale también encoge el translateX(-50%)
+   y la barra se desliza de costado al abrir y cerrar. */
+html.hx-sc .bottom-nav {
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  transform: none;
+}
+html.hx-sc .bottom-nav:not(.hx-nav-fab) {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  translate: 0 10px;
+  scale: 0.86;
+  transform-origin: 50% 100%;
+  transition: opacity 0.16s ease, translate 0.2s cubic-bezier(.2,.9,.3,1),
+              scale 0.2s cubic-bezier(.2,.9,.3,1), visibility 0s linear 0.2s;
+}
+html.hx-sc.hx-nav-open .bottom-nav:not(.hx-nav-fab) {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  translate: 0 0;
+  scale: 1;
+  transition: opacity 0.16s ease, translate 0.26s cubic-bezier(.2,.9,.3,1),
+              scale 0.26s cubic-bezier(.2,.9,.3,1), visibility 0s;
+}
+
+/* Círculo con la sección actual */
+.bottom-nav.hx-nav-fab {
+  width: 64px;
+  max-width: 64px;
+  height: 64px;
+  padding: 0;
+  justify-content: center;
+  color: var(--accent-light);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transform-origin: 50% 100%;
+  transition: opacity 0.16s ease, scale 0.2s cubic-bezier(.2,.9,.3,1), visibility 0s;
+}
+html:not(.hx-sc) .bottom-nav.hx-nav-fab { display: none; }
+.hx-nav-fab .hx-fab-icon {
+  width: 22px;
+  height: 22px;
+  display: flex;
+  pointer-events: none;
+}
+.hx-nav-fab .hx-fab-icon svg { width: 100%; height: 100%; stroke-width: 2.1; }
+.bottom-nav.hx-nav-fab:active { scale: 0.92; }
+.bottom-nav.hx-nav-fab:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 3px; }
+html.hx-sc.hx-nav-open .bottom-nav.hx-nav-fab {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  scale: 0.7;
+  transition: opacity 0.12s ease, scale 0.2s cubic-bezier(.2,.9,.3,1), visibility 0s linear 0.2s;
+}
+.bottom-nav.hx-nav-animating { will-change: translate, scale, opacity; }
+
+@media (prefers-reduced-motion: reduce) {
+  html.hx-sc .bottom-nav { transition: none !important; }
+}
+
 /* ── Scrollbar ── */
 ::-webkit-scrollbar { width: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -1975,7 +2100,7 @@ emoji-picker {
     bottom: calc(22px + env(safe-area-inset-bottom));
   }
   .section {
-    padding-bottom: calc(var(--nav-h) + 32px + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--nav-h) + 32px + var(--hx-ad-h, 0px) + env(safe-area-inset-bottom));
   }
 }
 

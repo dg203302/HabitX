@@ -19,7 +19,9 @@
             document.documentElement.dataset.glass = glass ? 'on' : 'off';
         })();
     </script>
-    <link rel="stylesheet" href="Styles.css">
+    <!-- Header compacto, dock plegable y anuncio fijo (sin defer: pinta ya plegado) -->
+    <script src="js/chrome.js?v=2"></script>
+    <link rel="stylesheet" href="Styles.css?v=2">
     <link rel="stylesheet" href="css/glass.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -51,22 +53,22 @@
                 <h1 class="header-section-title" id="header-title">Mis Hábitos</h1>
                 <p class="header-section-subtitle" id="header-subtitle">Registrá tu progreso de hoy</p>
             </div>
-            <div class="header-right">
-                <div class="header-date" id="header-date"></div>
-            </div>
-        </div>
-
-        <!-- Anuncio de cada página: se muestra solo el de la sección activa -->
-        <div class="header-ads">
-            <div class="header-ad-slot" data-ad-for="Home">
-                <div class="ad-unit-wrap" id="ad-home">
-                    <div id="container-eb13932e443191fa57ff695f3fdf0eb8"></div>
-                </div>
-            </div>
-            <div class="header-ad-slot" data-ad-for="Stats" id="ad-slot-stats"></div>
-            <div class="header-ad-slot" data-ad-for="Config" id="ad-slot-config"></div>
         </div>
     </header>
+
+    <!-- Anuncio de cada página: se muestra solo el de la sección activa.
+         js/chrome.js lo ubica en el hueco del header o, si no entra, como franja
+         encima del dock. Va fuera del header porque su transform atraparía el
+         position: fixed. Un banner lleva su tamaño en data-ad-w / data-ad-h. -->
+    <div class="header-ads">
+        <div class="header-ad-slot" data-ad-for="Home">
+            <div class="ad-unit-wrap" id="ad-home">
+                <div id="container-eb13932e443191fa57ff695f3fdf0eb8"></div>
+            </div>
+        </div>
+        <div class="header-ad-slot" data-ad-for="Stats" id="ad-slot-stats"></div>
+        <div class="header-ad-slot" data-ad-for="Config" id="ad-slot-config"></div>
+    </div>
 
     <main class="app-main">
 
@@ -781,7 +783,7 @@
         </div>
     </div>
 
-    <script src="script_func.js" type="module"></script>
+    <script src="script_func.js?v=2" type="module"></script>
     <!-- Home ad invoke -->
     <script async data-cfasync="false"
         src="https://pl30537304.effectivecpmnetwork.com/eb13932e443191fa57ff695f3fdf0eb8/invoke.js"></script>

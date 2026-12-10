@@ -4,7 +4,7 @@
     {
       "name": "habitx",
       "runtimeExecutable": "python",
-      "runtimeArgs": ["-m", "http.server", "5500"],
+      "runtimeArgs": [".claude/serve_nocache.py", "5500"],
       "port": 5500
     }
   ]

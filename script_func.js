@@ -215,12 +215,21 @@ const headerTitles = {
 // ─────────────────────────────────────────
 //  HEADER FLOTANTE + ANUNCIO DE CADA PÁGINA
 // ─────────────────────────────────────────
-// Banners horizontales (Adsterra "iframe") para el header de Stats y Ajustes.
-// Para activarlos, creá una unidad de 320x50 en Adsterra y pegá su clave:
-//   Stats:  { key: 'TU_CLAVE', width: 320, height: 50 }
+// Banners horizontales (Adsterra "iframe") en el header de cada sección.
+// js/chrome.js los escala para que entren en el hueco del header a la derecha
+// del título; si no entran, los muestra como franja encima del dock.
+// Si Home tiene banner, reemplaza al anuncio nativo (que no entra en el header).
+// Por ahora se usa el banner 728x90 de TrAIner (misma cuenta de Adsterra).
+const BANNER_728x90 = {
+  key: '20fd356d9c7b90b05c268f07099b182f',
+  host: 'www.highrevenueformat.com',
+  width: 728,
+  height: 90,
+};
 const HEADER_AD_UNITS = {
-  Stats:  null,
-  Config: null,
+  Home:   BANNER_728x90,
+  Stats:  BANNER_728x90,
+  Config: BANNER_728x90,
 };
 
 const headerAdLoaded = new Set();
@@ -236,46 +245,50 @@ function loadHeaderAd(sectionId) {
 
   const box = document.createElement('div');
   box.className = 'header-ad-banner';
+  slot.dataset.adW = unit.width;
+  slot.dataset.adH = unit.height;
   slot.appendChild(box);
   slot.classList.add('has-ad');
-  updateSectionOffsets();
+  window.HXChrome?.layoutAd();
 
   headerAdQueue = headerAdQueue.then(() => new Promise(resolve => {
     window.atOptions = { key: unit.key, format: 'iframe', height: unit.height, width: unit.width, params: {} };
     const script = document.createElement('script');
-    script.src = `https://www.highperformanceformat.com/${unit.key}/invoke.js`;
+    script.src = `https://${unit.host || 'www.highperformanceformat.com'}/${unit.key}/invoke.js`;
     script.onload = script.onerror = () => resolve();
     box.appendChild(script);
   }));
 }
 
-// Cada sección deja arriba el espacio justo para el header + su propio anuncio
+// Cada sección deja arriba el espacio justo para el header (el anuncio va
+// dentro del header o como franja abajo, así que no suma alto arriba)
 function updateSectionOffsets() {
   const header = document.getElementById('app-header');
   if (!header) return;
   const top = header.getBoundingClientRect().top;
-  const base = header.querySelector('.header-content').offsetHeight + 2; // + bordes
-  document.querySelectorAll('.header-ad-slot').forEach(slot => {
-    const section = document.getElementById(slot.dataset.adFor);
-    if (!section) return;
-    const adH = slot.classList.contains('has-ad') ? slot.scrollHeight : 0;
-    section.style.setProperty('--section-top', `${Math.round(top * 2 + base + adH)}px`);
-  });
+  const h = header.offsetHeight;
+  document.documentElement.style.setProperty('--section-top', `${Math.round(top * 2 + h)}px`);
 }
 
 function initHeaderAds() {
   const homeSlot = document.querySelector('.header-ad-slot[data-ad-for="Home"]');
-  if (homeSlot && homeSlot.querySelector('#ad-home')) homeSlot.classList.add('has-ad');
+  if (HEADER_AD_UNITS.Home?.key) homeSlot?.querySelector('#ad-home')?.remove();
+  else if (homeSlot && homeSlot.querySelector('#ad-home')) homeSlot.classList.add('has-ad');
   Object.keys(HEADER_AD_UNITS).forEach(id => {
-    if (HEADER_AD_UNITS[id]?.key) document.querySelector(`.header-ad-slot[data-ad-for="${id}"]`)?.classList.add('has-ad');
+    const unit = HEADER_AD_UNITS[id];
+    const slot = document.querySelector(`.header-ad-slot[data-ad-for="${id}"]`);
+    if (!unit?.key || !slot) return;
+    slot.dataset.adW = unit.width;
+    slot.dataset.adH = unit.height;
+    slot.classList.add('has-ad');
   });
   updateSectionOffsets();
-  // Los anuncios cargan tarde y pueden cambiar de alto
+  window.HXChrome?.layoutAd();
   if ('ResizeObserver' in window) {
-    const ro = new ResizeObserver(updateSectionOffsets);
-    document.querySelectorAll('.header-ad-slot').forEach(s => ro.observe(s));
+    new ResizeObserver(updateSectionOffsets).observe(document.getElementById('app-header'));
   }
   window.addEventListener('resize', updateSectionOffsets);
+  loadHeaderAd(document.body.dataset.section || 'Home');
 }
 
 function updateHeaderInfo(sectionId) {
